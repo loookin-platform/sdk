@@ -5,9 +5,9 @@
  */
 
 /** The definition schema this SDK version understands. Higher ones are skipped. */
-export const SURVEY_SCHEMA = 1;
+export const SURVEY_SCHEMA = 2;
 
-export type RatingScale = "nps" | "ten" | "stars" | "emoji";
+export type RatingScale = "nps" | "ten" | "seven" | "stars" | "emoji";
 
 export interface ChoiceOption {
   key: string;
@@ -147,7 +147,7 @@ export const RENDERED_FORMATS: readonly string[] = ["popup", "modal", "banner", 
 export const competes = (format: string): boolean => format === "popup" || format === "modal" || format === "banner";
 
 const STEP_TYPES = ["message", "rating", "choice", "text", "thanks"];
-const SCALES = ["nps", "ten", "stars", "emoji"];
+const SCALES = ["nps", "ten", "seven", "stars", "emoji"];
 const isObject = (v: unknown): v is Record<string, any> => !!v && typeof v === "object" && !Array.isArray(v);
 const isText = (v: unknown): v is string => typeof v === "string";
 

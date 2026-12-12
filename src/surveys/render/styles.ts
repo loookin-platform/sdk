@@ -106,6 +106,7 @@ const BASE = `
 .scale{display:grid;gap:4px}
 .scale button{border:1px solid var(--cp-input-border);border-radius:calc(var(--cp-radius) * .5);padding:8px 0;text-align:center;font-size:13px;font-weight:500;font-variant-numeric:tabular-nums}
 .scale button[aria-pressed=true]{border-color:var(--cp-accent);background:var(--cp-accent);color:#fff}
+.fit{width:fit-content;max-width:100%}
 .icons{display:flex;gap:6px}
 .icons button{padding:2px;color:var(--cp-text);opacity:.35}
 .icons button[aria-pressed=true]{color:var(--cp-accent);opacity:1}

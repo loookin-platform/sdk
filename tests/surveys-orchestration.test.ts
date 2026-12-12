@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
-import type { SdkSurvey } from "../src/surveys/types";
+import { SURVEY_SCHEMA, type SdkSurvey } from "../src/surveys/types";
 import { mockFetch, mockSurveys, surveyCalls, surveyList } from "./helpers";
 import { hidePage, loadSdk, setupPage, showPage } from "./page";
 import { $, button, FakeChannel, rating, settle, setupSurveys, shadow, survey, text, thanks } from "./surveys-helpers";
@@ -51,7 +51,7 @@ describe("which survey shows", () => {
 
   it("ignores unknown formats and definitions with a higher schema, silently", async () => {
     const errors = vi.spyOn(console, "error");
-    await start([titled("page", { format: "page" }), titled("carousel", { format: "carousel" }), titled("future", { schema: 2 }), titled("popup")]);
+    await start([titled("page", { format: "page" }), titled("carousel", { format: "carousel" }), titled("future", { schema: SURVEY_SCHEMA + 1 }), titled("popup")]);
     expect(shownKey()).toBe("popup");
     expect(errors).not.toHaveBeenCalled();
   });

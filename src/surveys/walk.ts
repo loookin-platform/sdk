@@ -13,6 +13,7 @@ import type { AnswerInput, Branch, OptionBranch, RatingScale, Step, StepAnswer }
 export const SCALES: Record<RatingScale, { min: number; max: number }> = {
   nps: { min: 0, max: 10 },
   ten: { min: 1, max: 10 },
+  seven: { min: 1, max: 7 },
   stars: { min: 1, max: 5 },
   emoji: { min: 1, max: 5 },
 };

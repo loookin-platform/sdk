@@ -114,6 +114,19 @@ describe("steps", () => {
     expect($$(".icons button").map((b) => b.getAttribute("aria-pressed"))).toEqual(["true", "true", "true", "false", "false"]);
   });
 
+  it("the 1 to 7 scale draws seven numbered points", async () => {
+    await open(survey({ schema: 2, steps: [rating("s_ease", "seven"), thanks()] }));
+    expect($$(".scale button").map((b) => b.textContent)).toEqual(["1", "2", "3", "4", "5", "6", "7"]);
+    click(button("7"));
+    expect(button("7")?.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("stars and faces take their own width, so the end labels sit under the first and the last icon", async () => {
+    await open(survey({ steps: [rating("s_faces", "emoji"), thanks()] }));
+    expect($$("[role=group]").map((g) => g.className)).toEqual(["fit"]);
+    expect($$(".ends span").map((s) => s.textContent)).toEqual(["Not likely", "Very likely"]);
+  });
+
   it("choice: single picks one, multiple toggles", async () => {
     await open(
       survey({

@@ -193,7 +193,8 @@ function rating(step: Extract<Step, { type: "rating" }>, value: StepAnswer, labe
     buttons.forEach((b, i) => b.setAttribute("aria-pressed", String(chosen !== undefined && (step.scale === "stars" ? values[i]! <= chosen : values[i] === chosen))));
   paint(typeof value === "number" ? value : undefined);
 
-  const group = h("div", { role: "group", "aria-labelledby": labelledBy }, row);
+  // Stars and faces take only their own width, so the end labels sit under the first and the last one.
+  const group = h("div", { role: "group", "aria-labelledby": labelledBy, ...(icons ? { class: "fit" } : {}) }, row);
   if (step.lowLabel || step.highLabel) group.appendChild(h("div", { class: "ends" }, h("span", {}, step.lowLabel || ""), h("span", {}, step.highLabel || "")));
   return group;
 }

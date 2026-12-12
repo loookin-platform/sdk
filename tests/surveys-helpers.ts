@@ -7,7 +7,7 @@ export const message = (key: string, title = "Hello"): Step => ({ ...stepBase, k
 export const thanks = (key = "s_thanks", title = "Thank you"): Step => ({ ...stepBase, key, title, type: "thanks", button: "" });
 export const text = (key: string, title = "Tell us more", extra: Partial<Step> = {}): Step =>
   ({ ...stepBase, key, title, type: "text", long: false, placeholder: "", ...extra }) as Step;
-export const rating = (key: string, scale: "nps" | "ten" | "stars" | "emoji" = "nps", extra: Partial<Step> = {}): Step =>
+export const rating = (key: string, scale: "nps" | "ten" | "seven" | "stars" | "emoji" = "nps", extra: Partial<Step> = {}): Step =>
   ({ ...stepBase, key, title: "How likely are you to recommend us?", type: "rating", scale, lowLabel: "Not likely", highLabel: "Very likely", required: true, ...extra }) as Step;
 export const choice = (key: string, options: string[], extra: Partial<Step> = {}): Step =>
   ({ ...stepBase, key, title: "Which plan?", type: "choice", multiple: false, options: options.map((o) => ({ key: o, label: o.toUpperCase() })), ...extra }) as Step;

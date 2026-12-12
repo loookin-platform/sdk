@@ -201,7 +201,8 @@ function askSurveys(): Promise<SdkSurvey[]> {
   const identity = surveyIdentity();
   if (!host || !identity) return Promise.resolve([]);
   const asked = generation;
-  const body = JSON.stringify({ identity, schema: 1, language });
+  // The schema number is SURVEY_SCHEMA (surveys/types.ts), written out so the main bundle does not pull that module in.
+  const body = JSON.stringify({ identity, schema: 2, language });
   return (asking ??= post(`${host.origin}/api/sdk/surveys`, host.key, body, false, 5000)
     .then((answer) => {
       if (asked !== generation) return [];

@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { failure, json, mockFetch, mockSurveys, silentServer, surveyCalls, surveyList } from "./helpers";
 import { hidePage, loadSdk, setupPage, showPage } from "./page";
+import { SURVEY_SCHEMA } from "../src/surveys/types";
 import { settle, setupSurveys, shadow, survey } from "./surveys-helpers";
 
 const options = { workspace: "acme", key: "pub_abc" };
@@ -39,7 +40,7 @@ describe("asking for surveys", () => {
     await vi.advanceTimersByTimeAsync(60_000);
     expect(lists()).toHaveLength(1);
     const [call] = lists();
-    expect(call!.body).toEqual({ identity: { user: "u1", company: "c1" }, schema: 1 });
+    expect(call!.body).toEqual({ identity: { user: "u1", company: "c1" }, schema: SURVEY_SCHEMA });
     // No keepalive: its 64 KiB budget is for events, and a list answer is not needed after the page is gone.
     expect(call!.init).toMatchObject({ method: "POST", credentials: "omit", keepalive: false, redirect: "error" });
     expect((call!.init.headers as Record<string, string>).Authorization).toBe("Bearer pub_abc");
@@ -50,7 +51,7 @@ describe("asking for surveys", () => {
     const loookin = await loadSdk();
     loookin.init({ ...options, anonymous: true, surveys: { language: "de" } });
     await vi.advanceTimersByTimeAsync(0);
-    expect(lists().map((c) => c.body)).toEqual([{ identity: { anonymous: true }, schema: 1, language: "de" }]);
+    expect(lists().map((c) => c.body)).toEqual([{ identity: { anonymous: true }, schema: SURVEY_SCHEMA, language: "de" }]);
   });
 
   it("asks again after an identity change and after reset in anonymous mode", async () => {

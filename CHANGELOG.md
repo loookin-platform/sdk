@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.0
+
+### Added
+
+- Rating scale `seven`: seven numbered points, 1 to 7. A survey that uses it
+  carries definition schema 2, which this version reads; 0.3.x and older
+  skip such a survey and keep showing the others.
+
+### Changed
+
+- The end labels of a stars or faces rating sit under the first and the last
+  icon, not at the edges of the card.
+
 ## 0.3.1
 
 ### Added

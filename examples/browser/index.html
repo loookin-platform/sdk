@@ -32,7 +32,8 @@
       <label><input type="checkbox" id="anonymous" /> anonymous</label>
       <label><input type="checkbox" id="pageViews" /> autoTrack.pageViews</label>
       <label><input type="checkbox" id="campaigns" /> autoTrack.campaigns</label>
-      <label><input type="checkbox" id="dryRun" checked /> dryRun</label><br />
+      <label><input type="checkbox" id="dryRun" checked /> dryRun</label>
+      <label><input type="checkbox" id="experiments" /> experiments</label><br />
       <button id="init">Init</button>
     </fieldset>
 
@@ -61,6 +62,14 @@
       <p>Path changes need a server that answers every path with this file. Add <code>?utm_source=test&amp;utm_campaign=manual</code> to the address and reload to try campaigns.</p>
     </fieldset>
 
+    <fieldset>
+      <legend>5. Flags and variants (turn on experiments in step 1, then identify)</legend>
+      <label>Code <input type="text" id="code" value="dark-mode" /></label><br />
+      <button id="ready">Ready</button>
+      <button id="isEnabled">isEnabled</button>
+      <button id="getVariant">getVariant</button>
+    </fieldset>
+
     <pre id="log"></pre>
 
     <script type="module">
@@ -87,6 +96,7 @@
           anonymous: $("anonymous").checked,
           autoTrack: { pageViews: $("pageViews").checked, campaigns: $("campaigns").checked },
           dryRun: $("dryRun").checked,
+          experiments: $("experiments").checked,
           debug: true,
         });
         show("> init");
@@ -116,6 +126,13 @@
         show("> track x 40");
       };
       $("flush").onclick = () => loookin.flush().then(() => show("> flush done"));
+      $("ready").onclick = async () => {
+        const start = performance.now();
+        await loookin.ready();
+        show("> ready after", Math.round(performance.now() - start), "ms");
+      };
+      $("isEnabled").onclick = () => show("> isEnabled", $("code").value, loookin.isEnabled($("code").value));
+      $("getVariant").onclick = () => show("> getVariant", $("code").value, loookin.getVariant($("code").value) ?? "undefined");
       for (const button of document.querySelectorAll("[data-path]")) {
         button.onclick = () => {
           history.pushState(null, "", button.dataset.path);

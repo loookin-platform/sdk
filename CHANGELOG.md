@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.5.0
+
+### Added
+
+- Feature flags and A/B test variants, off by default: `experiments: true` in
+  `init`, then `ready(timeout?)`, `isEnabled(flag)` and `getVariant(experiment)`.
+  The last answer is kept in `localStorage` (`loookin_experiments`) for the
+  user it belongs to, so an outage does not change what your app shows.
+- `getVariant` reports the event `experiment_viewed` once per test and user.
+
+### Changed
+
+- `stop()` also removes `loookin_experiments`.
+- The browser entry's size budget is 5.8 kB gzipped (was 5 kB).
+
 ## 0.4.0
 
 ### Added

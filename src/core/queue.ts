@@ -27,6 +27,8 @@ export interface QueueItem {
   event: WireEvent;
   /** Do not send before this time (ms). Set when the user was throttled. */
   notBefore: number;
+  /** Called once the server stored the event; never for a refused one or in a dry run. */
+  accepted?: () => void;
 }
 
 interface Batch {
@@ -184,6 +186,7 @@ export function createQueue() {
       batch.items.map((item) => item.event),
     );
     const rejected = new Set<number>();
+    const waiting = new Set<QueueItem>();
     for (const r of result.errors) {
       rejected.add(r.index);
       log(describeRejection(batch.items[r.index]?.event, r));
@@ -193,11 +196,15 @@ export function createQueue() {
       const seconds = waitSeconds(t.retryAfter) ?? THROTTLE_SECONDS;
       const until = Date.now() + seconds * 1000;
       const back = batch.items.filter((item, i) => !rejected.has(i) && identityOf(item.event) === t.user);
-      for (const item of back) item.notBefore = until;
+      for (const item of back) {
+        item.notBefore = until;
+        waiting.add(item);
+      }
       items.unshift(...back);
       log(`user "${t.user}" is throttled, ${back.length} event(s) go again in ${seconds} s`);
     }
     trim();
+    if (!result.dryRun) batch.items.forEach((item, i) => rejected.has(i) || waiting.has(item) || item.accepted?.());
     return true;
   }
 
@@ -252,9 +259,9 @@ export function createQueue() {
     get disabled() {
       return disabled;
     },
-    push(event: WireEvent) {
+    push(event: WireEvent, accepted?: () => void) {
       if (disabled) return;
-      items.push({ event, notBefore: 0 });
+      items.push({ event, notBefore: 0, accepted });
       trim();
       if (items.length >= FLUSH_AT) void flush();
     },

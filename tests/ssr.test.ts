@@ -15,7 +15,7 @@ it("can be imported and called where window and document do not exist", async ()
 
   const { loookin } = await import("../src/browser");
   expect(() => {
-    loookin.init({ workspace: "acme", key: "pub_abc", anonymous: true, debug: true });
+    loookin.init({ workspace: "acme", key: "pub_abc", anonymous: true, debug: true, experiments: true });
     loookin.identify("u1", { company: "c1" });
     for (let i = 0; i < 40; i++) loookin.track("thing_done", { n: i });
     loookin.mountSurvey("inline", "#feedback")();
@@ -23,6 +23,9 @@ it("can be imported and called where window and document do not exist", async ()
   }).not.toThrow();
   await expect(loookin.flush()).resolves.toBeUndefined();
   await expect(loookin.showSurvey("nps")).resolves.toBe(false);
+  await expect(loookin.ready()).resolves.toBeUndefined();
+  expect(loookin.isEnabled("dark-mode")).toBe(false);
+  expect(loookin.getVariant("checkout")).toBeUndefined();
   await vi.advanceTimersByTimeAsync(60_000);
 
   expect(calls).toHaveLength(0);

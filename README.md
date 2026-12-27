@@ -1,10 +1,11 @@
 # @loookin/sdk
 
 A small JavaScript SDK that sends product usage events to your Loookin workspace
-and shows its in-app surveys. It queues events in memory, sends them in batches,
+and shows its in-app surveys. It also tells your code which feature flags and
+A/B test variants a user gets. It queues events in memory, sends them in batches,
 retries when the network or the server fails, and stays out of the way of your page.
 
-- Under 5 kB gzipped in the browser, no dependencies, ESM only, types included;
+- Under 6 kB gzipped in the browser, no dependencies, ESM only, types included;
   the survey renderer (under 18 kB) is loaded only when there is a survey to show
 - Never throws into your code and never blocks the page
 - Collects nothing on its own: only what you pass to `track`, plus page views
@@ -50,6 +51,9 @@ Property values are flat: text, number, boolean or `null`.
 | `loookin.flush()` | Sends the queue now, without waiting for a retry delay. Returns a promise that resolves after the attempt. |
 | `loookin.reset()` | Forgets the identity, for example on logout. |
 | `loookin.stop()` | Drops everything that is queued, removes the stored device id and sends nothing more until the page reloads, for example when a user opts out. Also closes an open survey and removes every listener the surveys added. |
+| `loookin.ready(timeout?)` | Waits for the current user's flags and variants, 500 ms at most unless you pass another limit. Never rejects. See [Feature flags](#feature-flags-and-ab-tests). |
+| `loookin.isEnabled(flag)` | Is this feature flag on for the current user? Instant, `true` or `false`. |
+| `loookin.getVariant(experiment)` | Which variant of this A/B test the current user gets. Instant; `undefined` means today's version. |
 | `loookin.showSurvey(key)` | Shows an in-app survey now, without waiting for its triggers. Returns a promise of `true` when it was shown. Never rejects. See [Surveys](#surveys). |
 | `loookin.mountSurvey(key, target)` | Puts an Embed survey into `target` (an element or a CSS selector) while it applies to the current user. Returns a function that removes it. Never throws. See [Embed](#embed). |
 
@@ -66,6 +70,7 @@ Property values are flat: text, number, boolean or `null`.
 | `debug` | `boolean` | `false` | Log what is sent and what the server answered |
 | `dryRun` | `boolean` | `false` | The server validates events but stores nothing |
 | `surveys` | `boolean \| { language?: string; webFonts?: boolean }` | `true` | In-app surveys, see [Surveys](#surveys). `false` turns them off |
+| `experiments` | `boolean` | `false` | Feature flags and A/B tests, see [Feature flags](#feature-flags-and-ab-tests) |
 
 Every event also carries `context.platform = "web"` and `context.device_type`
 (`mobile`, `tablet` or `desktop`, from the window width).
@@ -115,9 +120,9 @@ Please note:
 - `reset()` creates a new device id.
 - If the browser blocks storage, the id lives only as long as the page.
 
-Without `anonymous: true` the SDK never reads or writes `localStorage`,
-`sessionStorage` or cookies. The one exception is `stop()`, which always
-removes `loookin_device`, in case an earlier visit stored it.
+Without `anonymous: true` and without `experiments: true` the SDK never reads
+or writes `localStorage`, `sessionStorage` or cookies. The one exception is
+`stop()`, which always removes what an earlier visit may have stored.
 
 ## Auto-tracking
 
@@ -145,6 +150,43 @@ path as `referrer`: never the query string or the hash, of your page or of the
 page the visitor came from. With `pageViews` on, the SDK wraps `history.pushState` and
 `history.replaceState`. With it off, it touches them only once a survey could be
 shown, to notice in-app navigation (see [Surveys](#surveys)).
+
+## Feature flags and A/B tests
+
+```js
+loookin.init({ workspace: "acme", key: "pub_...", experiments: true });
+loookin.identify("user_8421", { company: "company_193" });
+
+await loookin.ready(); // 500 ms at most
+if (loookin.isEnabled("dark-mode")) {
+  // new version
+} else {
+  // today's version
+}
+
+const variant = loookin.getVariant("one-page-checkout"); // "one-page" or undefined
+```
+
+- After `identify` the SDK makes one request, `POST /api/sdk/experiments`, with
+  the user and company ids, and gets only what this user has. Who gets what is
+  decided in your workspace. Without `identify` it does not ask, also in
+  anonymous mode: `ready` then resolves at once and everything is today's version.
+- `isEnabled` and `getVariant` never wait: they read the last known answer.
+  Call `identify` before `ready`, and `ready` before the first render that
+  depends on a flag, so that the page does not switch versions in front of the user.
+- The last answer is stored in `localStorage` (`loookin_experiments`) with the
+  user and company ids it belongs to, and applies only to them. When Loookin
+  is down, slow or rate limits the request, it stays in use. A refused key or
+  origin removes it, and so do `reset()` and `stop()`.
+- The SDK asks again when the answer is older than the time the server gave it
+  (a minute) and the page loads or its tab becomes visible. There is no
+  background timer.
+- The first time your code asks for a variant of a running test, the SDK sends
+  the event `experiment_viewed` through the same queue as your own events, once
+  per test and user in a browser. It counts toward your event quota. Flags send
+  nothing.
+- A flag is not access control: the answer lives in the browser and the user id
+  is not verified. Check permissions on your server.
 
 ## Surveys
 

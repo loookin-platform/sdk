@@ -490,3 +490,42 @@ describe("page hidden", () => {
     });
   });
 });
+
+describe("telling the caller that an event was stored", () => {
+  /** Pushes one event per user and returns the users whose event was reported as stored. */
+  async function stored(answer: () => Response, users: string[]) {
+    mockFetch(answer);
+    const queue = createQueue();
+    queue.start(config);
+    const told: string[] = [];
+    for (const user of users) queue.push(event({ user }), () => told.push(user));
+    await queue.flush();
+    return told;
+  }
+
+  it("tells only about accepted events, not about refused and throttled ones", async () => {
+    const answer = () => accepted({ errors: [{ index: 0, reason: "unknown_event" }], throttled: [{ user: "slow", count: 1, retryAfter: 5 }] });
+    expect(await stored(answer, ["refused", "slow", "fine"])).toEqual(["fine"]);
+  });
+
+  it("tells about a throttled event once it went through", async () => {
+    mockFetch((_, n) => (n === 1 ? accepted({ throttled: [{ user: "u1", count: 1, retryAfter: 5 }] }) : accepted()));
+    const queue = createQueue();
+    queue.start(config);
+    const told = vi.fn();
+    queue.push(event(), told);
+    await queue.flush();
+    expect(told).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(told).toHaveBeenCalledTimes(1);
+  });
+
+  it("stays silent in a dry run, where nothing is stored", async () => {
+    expect(await stored(() => json(200, { data: { dryRun: true, would: { accepted: 1, errors: [], throttled: [] } } }), ["u1"])).toEqual([]);
+  });
+
+  it("stays silent when the batch or the key is refused", async () => {
+    expect(await stored(() => failure(400, "invalid_body"), ["u1"])).toEqual([]);
+    expect(await stored(() => failure(401, "unauthorized"), ["u1"])).toEqual([]);
+  });
+});

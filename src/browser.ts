@@ -5,6 +5,7 @@ import { cleanId, resolveOrigin } from "./core/types";
 import type { EventContext, IdentifyOptions, InitOptions, Properties, WireEvent } from "./core/types";
 import { navigatedAt, onNavigation } from "./core/address";
 import { post } from "./core/transport";
+import { forgetExperiments, startExperiments, type Experiments } from "./experiments";
 import type { SdkSurvey, SurveyHost, SurveyIdentity, SurveysController } from "./surveys/types";
 
 export type { IdentifyOptions, InitOptions, Properties, PropertyValue } from "./core/types";
@@ -23,6 +24,8 @@ let options: InitOptions | undefined;
 let log: Logger = silent;
 let user: string | undefined;
 let company: string | undefined;
+/** Flags and A/B tests; set by init() with `experiments: true`, unset by stop(). */
+let experiments: Experiments | undefined;
 /** Context known from init(): app_version and session. */
 let extra: Partial<EventContext> = {};
 let warnedServerKey = false;
@@ -147,10 +150,11 @@ function init(opts: InitOptions) {
     if (waiting) log(`${waiting} event(s) wait for identify()`);
     void queue.flush(true);
   };
-  // The tab coming back may find an old survey list; only then is it asked for again.
+  // The tab coming back may find old flags and an old survey list; only then are they asked for again.
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") onHide();
-    else if (surveyHost) {
+    if (document.visibilityState === "hidden") return onHide();
+    experiments?.refresh();
+    if (surveyHost) {
       void freshSurveys();
       surveys?.check();
     }
@@ -164,6 +168,16 @@ function init(opts: InitOptions) {
   });
 
   if (opts.autoTrack) startAutoTrack(opts.autoTrack, guard(track));
+
+  if (opts.experiments === true) {
+    experiments = startExperiments({
+      origin,
+      key,
+      log,
+      report: (experiment, variant, accepted) => enqueue("experiment_viewed", { experiment, variant }, accepted),
+    });
+    if (identified) experiments.identify(user, company);
+  }
 
   const s = opts.surveys;
   if (s !== false) {
@@ -186,6 +200,7 @@ function identify(id: string, opts?: IdentifyOptions) {
   if (identified) tracked.clear();
   identified = true;
   identityKey = key;
+  experiments?.identify(nextUser, nextCompany);
   refreshSurveys();
 }
 
@@ -267,6 +282,11 @@ function mountSurvey(key: string, target: SurveyTarget): UnmountSurvey {
 }
 
 function track(event: string, properties?: Properties) {
+  enqueue(event, properties);
+}
+
+/** `accepted` is called once the server stored the event. */
+function enqueue(event: string, properties?: Properties, accepted?: () => void) {
   if (!hasDom() || queue.disabled) return;
   if (typeof event !== "string" || !event) return log("track() needs an event name");
   const queued: WireEvent = {
@@ -278,7 +298,7 @@ function track(event: string, properties?: Properties) {
   if (user) queued.user = user;
   if (company) queued.company = company;
   if (properties && typeof properties === "object") queued.properties = { ...properties };
-  queue.push(queued);
+  queue.push(queued, accepted);
   if (surveyHost) {
     tracked.add(event);
     surveys?.track(event);
@@ -292,6 +312,7 @@ function reset() {
   identified = false;
   identityKey = undefined;
   tracked.clear();
+  experiments?.forget();
   refreshSurveys();
 }
 
@@ -309,6 +330,10 @@ function stop() {
   } catch {
     // storage is blocked: there was nothing to remove
   }
+  // Before init() there may still be an answer from an earlier visit.
+  forgetExperiments();
+  experiments?.forget();
+  experiments = undefined;
   queue.disable("stopped");
   surveyHost = undefined;
   refreshSurveys();
@@ -343,6 +368,22 @@ export const loookin = {
   reset: guard(reset),
   /** Drops the queue and stops sending until the page reloads, for example when a user opts out. */
   stop: guard(stop),
+  /**
+   * Resolves once the answer for the current user is here, after `timeout` ms
+   * (500) at the latest, and at once before identify(). Never rejects.
+   */
+  ready: (timeout?: number): Promise<void> => experiments?.ready(timeout) ?? Promise.resolve(),
+  /** Is this feature flag on for the current user? Instant; `false` when nothing is known. */
+  isEnabled: (flag: string): boolean => experiments?.isEnabled(flag) ?? false,
+  /** Which variant of this A/B test the current user gets. Instant; `undefined` means today's version. */
+  getVariant(experiment: string): string | undefined {
+    try {
+      return experiments?.getVariant(experiment);
+    } catch (error) {
+      log("error", error);
+      return undefined;
+    }
+  },
   /** Shows a survey by its key now, without its triggers. Resolves to whether it was shown; never rejects. */
   showSurvey,
   /**

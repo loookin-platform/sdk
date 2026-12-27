@@ -46,6 +46,19 @@ export function mockSurveys(handler: (call: SurveyCall, n: number) => Response |
   surveyHandler = (call, n) => handler(call, n) ?? defaultSurveyAnswer(call, n);
 }
 
+/** The experiments endpoint's answer. */
+export const experimentsAnswer = (data: { flags?: string[]; variants?: Record<string, string>; measure?: string[]; ttl?: number } = {}) =>
+  json(200, { data: { flags: [], variants: {}, measure: [], ttl: 60, ...data } });
+
+/** Requests to `/api/sdk/experiments` since the last `mockFetch` call. */
+export let experimentCalls: SurveyCall[] = [];
+let experimentHandler: SurveyHandler = () => experimentsAnswer();
+
+/** Sets how the experiments endpoint answers. */
+export function mockExperiments(handler: SurveyHandler) {
+  experimentHandler = handler;
+}
+
 /**
  * Replaces global fetch. Returns the list of event requests made so far.
  * Requests to the survey endpoints go to `surveyCalls` instead, answered
@@ -55,9 +68,16 @@ export function mockFetch(handler: Handler = () => accepted()): Call[] {
   const calls: Call[] = [];
   surveyCalls = [];
   surveyHandler = defaultSurveyAnswer;
+  experimentCalls = [];
+  experimentHandler = () => experimentsAnswer();
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init: RequestInit) => {
+      if (url.includes("/api/sdk/experiments")) {
+        const call = { url, init, body: JSON.parse(init.body as string) };
+        experimentCalls.push(call);
+        return experimentHandler(call, experimentCalls.length);
+      }
       if (url.includes("/api/sdk/surveys")) {
         const call = { url, init, body: JSON.parse(init.body as string) };
         surveyCalls.push(call);

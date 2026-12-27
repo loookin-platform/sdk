@@ -26,6 +26,11 @@ export interface InitOptions {
    * survey's Design names (off: the survey uses your page's font).
    */
   surveys?: boolean | { language?: string; webFonts?: boolean };
+  /**
+   * Feature flags and A/B tests, off by default. `true`: after identify() the
+   * SDK asks what the user gets and keeps the last answer in localStorage.
+   */
+  experiments?: boolean;
 }
 
 export interface IdentifyOptions {

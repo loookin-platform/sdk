@@ -14,11 +14,12 @@ export function waitSeconds(value: unknown): number | undefined {
 }
 
 /**
- * One POST with the key. Never throws: a network error, a refused redirect
- * and a timeout (also while reading the body) resolve to `undefined`; a body
- * that is not JSON is `null`. Shared by events and surveys.
+ * One POST with the key, or without any header of its own when `key` is not
+ * given (a request the browser sends without a preflight). Never throws: a
+ * network error, a refused redirect and a timeout (also while reading the
+ * body) resolve to `undefined`; a body that is not JSON is `null`. Shared by events, surveys and experiments.
  */
-export async function post(url: string, key: string, body: string, keepalive: boolean, timeout = TIMEOUT_MS): Promise<{ res: Response; json: any } | undefined> {
+export async function post(url: string, key: string | undefined, body: string, keepalive: boolean, timeout = TIMEOUT_MS): Promise<{ res: Response; json: any } | undefined> {
   try {
     const res = await fetch(url, {
       method: "POST",
@@ -27,7 +28,7 @@ export async function post(url: string, key: string, body: string, keepalive: bo
       // The key and the body must not follow a redirect, for example to a login page.
       redirect: "error",
       signal: AbortSignal.timeout?.(timeout),
-      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+      headers: key ? { Authorization: `Bearer ${key}`, "Content-Type": "application/json" } : undefined,
       body,
     });
     return { res, json: await res.json().catch(() => null) };

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.0
+
+### Added
+
+- Feature flags and A/B test variants on your server: `isEnabled(flag, identity)`
+  and `getVariant(experiment, identity)` on the `@loookin/sdk/node` client.
+  Answers stay in memory for a minute; an outage keeps the last known ones.
+  `experimentsTimeout` in `createClient` sets the longest wait (500 ms).
+
 ## 0.5.0
 
 ### Added

@@ -494,8 +494,10 @@ await loookin.shutdown();
 
 | Call | What it does |
 |---|---|
-| `createClient({ workspace, key, debug?, dryRun? })` | Creates a client. You can create as many as you need. |
+| `createClient({ workspace, key, debug?, dryRun?, experimentsTimeout? })` | Creates a client. You can create as many as you need. |
 | `client.track({ event, company?, user?, properties?, timestamp?, context? })` | Queues an event and returns `{ ok: true }`, or `{ ok: false, error }` when the event cannot be sent as given. Never throws. |
+| `client.isEnabled(flag, { user?, company? })` | Resolves to `true` or `false`. Never rejects. |
+| `client.getVariant(experiment, { user?, company? })` | Resolves to the version's code, or `undefined` for today's version. Never rejects. |
 | `client.flush()` | Sends the queue now, without waiting for a retry delay. Resolves after the attempt. |
 | `client.shutdown()` | Sends what is queued, waits for it and stops the client. |
 
@@ -504,6 +506,34 @@ may carry `source`, `session`, `device_type`, `app_version` and `os`;
 `platform` is always `"server"`. Batching, retries and `debug` / `dryRun` work
 as in the browser. The flush timer does not keep your process alive, so call
 `shutdown()` (or `flush()`) before exiting, otherwise queued events are lost.
+
+### Feature flags and A/B tests on your server
+
+```js
+const who = { user: "user_8421", company: "company_193" };
+
+if (await loookin.isEnabled("dark-mode", who)) {
+  // new version
+} else {
+  // today's version
+}
+const variant = await loookin.getVariant("one-page-checkout", who); // "one-page" or undefined
+```
+
+- The key needs the right to write events. Pass the same ids as in the browser:
+  the same person then gets the same version in both.
+- Answers stay in the memory of your process for a minute, for up to 10,000
+  users. A call for a known user returns at once, any other makes one request
+  and waits 500 ms at most (`experimentsTimeout`).
+- When Loookin does not answer in time, the last known answer stays in use and
+  nobody asks or waits for the next 10 seconds, so an outage does not slow your server down. A
+  user the process has not seen yet gets today's version. A refused key
+  switches everything to today's version.
+- `getVariant` sends `experiment_viewed` once per test and user for as long as
+  the process remembers them. Short-lived functions and several servers send it
+  again. Results count each user once, but every event uses your quota. Call
+  `flush()` before a function ends, or the view is lost. After `shutdown()` the
+  client asks no more and reports no views.
 
 Keep server keys on the server. Never put one into code that ships to a browser.
 

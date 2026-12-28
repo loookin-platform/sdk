@@ -29,11 +29,16 @@ export function parseAnswer(data: any): Answer | undefined {
  * Asks what the identity gets. `undefined`: Loookin did not answer, keep the
  * last known answer. `null`: the key or the origin is refused, forget it, or
  * a revoked key would keep its flags on forever. Never rejects.
+ *
+ * A browser sends the key in the body, so it needs no preflight request; a
+ * server key is accepted in the header only (`fromServer`). A server asks for
+ * many people, so an identity Loookin cannot take is an answer (nothing), not
+ * an outage that would stop the questions for everyone else.
  */
-export async function askExperiments(origin: string, key: string, identity: { user?: string; company?: string }): Promise<Answer | null | undefined> {
-  // The key travels in the body, so the browser needs no preflight request.
-  const answer = await post(`${origin}/api/sdk/experiments`, undefined, JSON.stringify({ key, identity }), false, REQUEST_TIMEOUT_MS);
+export async function askExperiments(origin: string, key: string, identity: { user?: string; company?: string }, fromServer = false): Promise<Answer | null | undefined> {
+  const answer = await post(`${origin}/api/sdk/experiments`, fromServer ? key : undefined, JSON.stringify({ key: fromServer ? undefined : key, identity }), false, REQUEST_TIMEOUT_MS);
   const status = answer?.res.status;
   if (status === 401 || status === 403) return null;
+  if (fromServer && (status === 400 || status === 413)) return { flags: [], variants: {}, measure: [], ttl: DEFAULT_TTL_SECONDS };
   return answer?.res.ok ? parseAnswer(answer.json?.data) : undefined;
 }

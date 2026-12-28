@@ -1,8 +1,10 @@
 import { createLogger } from "./core/debug";
 import { createQueue } from "./core/queue";
+import { createExperiments, type Identity } from "./node-experiments";
 import { cleanId, resolveOrigin } from "./core/types";
 import type { EventContext, Properties, WireEvent } from "./core/types";
 
+export type { Identity } from "./node-experiments";
 export type { EventContext, Properties, PropertyValue } from "./core/types";
 
 export interface ClientOptions {
@@ -14,6 +16,8 @@ export interface ClientOptions {
   debug?: boolean;
   /** Let the server validate events without storing them. */
   dryRun?: boolean;
+  /** How long `isEnabled` and `getVariant` wait for an answer at most, in ms. Defaults to 500. */
+  experimentsTimeout?: number;
 }
 
 export interface ServerEvent {
@@ -32,6 +36,17 @@ export type TrackResult = { ok: true } | { ok: false; error: string };
 export interface Client {
   /** Queues an event. Never throws: a problem comes back as `{ ok: false, error }`. */
   track(event: ServerEvent): TrackResult;
+  /**
+   * Is the feature flag on for this user or company? `false` also when Loookin
+   * has never answered for them. Never rejects.
+   */
+  isEnabled(flag: string, identity: Identity): Promise<boolean>;
+  /**
+   * The A/B test version of this user or company, or `undefined` for today's
+   * version. Reports `experiment_viewed`, so call it where the version is
+   * really used. Never rejects.
+   */
+  getVariant(experiment: string, identity: Identity): Promise<string | undefined>;
   /** Sends the queue now. Resolves after the attempt; never rejects. */
   flush(): Promise<void>;
   /** Sends what is queued, waits for it and stops the client. */
@@ -73,18 +88,38 @@ function toWireEvent(input: ServerEvent): WireEvent | string {
   return event;
 }
 
-/** Creates a client for sending events from a server. Never throws. */
+/** The identity with usable ids only, or undefined when there is none. */
+function cleanIdentity(input: Identity | undefined): Identity | undefined {
+  const identity = { user: cleanId(input?.user), company: cleanId(input?.company) };
+  return identity.user || identity.company ? identity : undefined;
+}
+
+/** Creates a client for a server: sends events, reads feature flags and A/B tests. Never throws. */
 export function createClient(options: ClientOptions): Client {
   const queue = createQueue();
   const origin = resolveOrigin(options?.workspace);
   const key = cleanId(options?.key);
+  const log = createLogger(options?.debug);
   let closed = false;
+  const experiments =
+    origin && key
+      ? createExperiments({
+          origin,
+          key,
+          log,
+          timeout: options.experimentsTimeout,
+          report(identity, experiment, variant) {
+            const event = toWireEvent({ event: "experiment_viewed", ...identity, properties: { experiment, variant } });
+            if (typeof event !== "string") queue.push(event);
+          },
+        })
+      : undefined;
 
   if (origin && key) {
     queue.start({
       url: `${origin}/api/events${options.dryRun ? "?dryRun=true" : ""}`,
       key,
-      log: createLogger(options.debug),
+      log,
     });
   }
 
@@ -102,10 +137,19 @@ export function createClient(options: ClientOptions): Client {
         return fail(String(error));
       }
     },
+    async isEnabled(flag, identity) {
+      const who = cleanIdentity(identity);
+      return !!who && !!(await experiments?.isEnabled(flag, who));
+    },
+    async getVariant(experiment, identity) {
+      const who = cleanIdentity(identity);
+      return who && experiments?.getVariant(experiment, who);
+    },
     flush: () => queue.flush(true),
     async shutdown() {
       if (closed) return;
       closed = true;
+      experiments?.stop();
       // One last attempt, also for a batch that was waiting for its retry.
       await queue.flush(true);
       queue.disable();

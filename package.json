@@ -1,6 +1,6 @@
 {
   "name": "@loookin/sdk",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Send product usage events to a Loookin workspace, show its in-app surveys and read its feature flags.",
   "license": "MIT",
   "type": "module",

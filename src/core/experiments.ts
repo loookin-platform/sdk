@@ -38,7 +38,8 @@ export function parseAnswer(data: any): Answer | undefined {
 export async function askExperiments(origin: string, key: string, identity: { user?: string; company?: string }, fromServer = false): Promise<Answer | null | undefined> {
   const answer = await post(`${origin}/api/sdk/experiments`, fromServer ? key : undefined, JSON.stringify({ key: fromServer ? undefined : key, identity }), false, REQUEST_TIMEOUT_MS);
   const status = answer?.res.status;
-  if (status === 401 || status === 403) return null;
+  // A firewall's or a proxy's page says nothing about the key: only the API's own refusal counts.
+  if ((status === 401 || status === 403) && typeof answer!.json?.error === "string") return null;
   if (fromServer && (status === 400 || status === 413)) return { flags: [], variants: {}, measure: [], ttl: DEFAULT_TTL_SECONDS };
   return answer?.res.ok ? parseAnswer(answer.json?.data) : undefined;
 }

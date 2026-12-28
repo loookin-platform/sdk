@@ -95,14 +95,18 @@ describe("sending", () => {
     expect(calls[1]!.body).toBe(calls[0]!.body);
   });
 
-  it("stops after a 401 and says so from track()", async () => {
-    const calls = mockFetch(() => failure(401, "Unauthorized"));
+  it("turns sending off after a 401, says so from track(), and sends again a minute later", async () => {
+    const calls = mockFetch((_, n) => (n === 1 ? failure(401, "Unauthorized") : accepted()));
     const client = createClient(options);
     client.track({ event: "order_placed", company: "c1" });
     await client.flush();
     expect(client.track({ event: "order_placed", company: "c1" })).toEqual({ ok: false, error: expect.stringContaining("sending is off") });
-    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    await vi.advanceTimersByTimeAsync(59_999);
     expect(calls).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(client.track({ event: "order_placed", company: "c1" })).toEqual({ ok: true });
+    await client.flush();
+    expect(calls).toHaveLength(2);
   });
 
   it("keeps two clients independent", async () => {

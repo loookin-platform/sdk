@@ -7,6 +7,13 @@ export const MAX_IDENTITIES = 10_000;
 const WAIT_MS = 500;
 /** After a failure or a wait in vain nobody asks or waits for this long, so an outage does not slow every call down. */
 export const PAUSE_MS = 10_000;
+/**
+ * An answer past its ttl but younger than this serves at once while the new
+ * one is fetched for the next call. An older one waits for the new answer.
+ */
+export const STALE_MS = 600_000;
+/** An exposure that was queued but not stored (sending went off meanwhile) is reported again after this long. */
+export const REPORT_AGAIN_MS = 600_000;
 
 export interface Identity {
   user?: string;
@@ -18,8 +25,8 @@ export interface NodeExperimentsConfig {
   key: string;
   log: Logger;
   timeout?: number;
-  /** Queues `experiment_viewed`. */
-  report(identity: Identity, experiment: string, variant: string): void;
+  /** Queues `experiment_viewed`; false when it could not be queued. `stored` is called once the server has it. */
+  report(identity: Identity, experiment: string, variant: string, stored: () => void): boolean;
 }
 
 interface Known {
@@ -28,8 +35,8 @@ interface Known {
   at: number;
   /** The request on its way. */
   asking?: Promise<void>;
-  /** Experiments whose exposure this process has reported. */
-  reported: Set<string>;
+  /** Per experiment, when its exposure may be reported again (ms): never once the server has it. */
+  reported: Map<string, number>;
 }
 
 /**
@@ -40,7 +47,18 @@ export function createExperiments({ origin, key, log, timeout = WAIT_MS, report 
   const known = new Map<string, Known>();
   let pausedUntil = 0;
   let stopped = false;
+  /** Requests on their way. */
+  const flying = new Set<Promise<void>>();
   const pause = () => (pausedUntil = Date.now() + PAUSE_MS);
+  /** Resolves after `ms` at the latest; the timer never keeps the process alive and is gone once `work` is done. */
+  const within = (work: Promise<unknown>, ms: number, late?: () => void) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const waited = new Promise<void>((resolve) => {
+      timer = setTimeout(() => resolve(void late?.()), ms);
+      (timer as { unref?: () => void }).unref?.();
+    });
+    return Promise.race([work, waited]).then(() => clearTimeout(timer));
+  };
 
   async function ask(who: string, identity: Identity, mine: Known) {
     const answer = await askExperiments(origin, key, identity, true);
@@ -71,15 +89,22 @@ export function createExperiments({ origin, key, log, timeout = WAIT_MS, report 
     if (age >= 0 && age < mine!.answer!.ttl * 1000) return mine;
     if (stopped || now < pausedUntil) return mine;
     if (!mine?.asking) {
-      mine ??= { at: 0, reported: new Set() };
+      mine ??= { at: 0, reported: new Map() };
       known.delete(who);
       known.set(who, mine); // the newest question goes last
       if (known.size > MAX_IDENTITIES) known.delete(known.keys().next().value!);
-      mine.asking = ask(who, identity, mine);
+      // Nobody may be waiting for it (see below), so it must not end as an unhandled rejection.
+      const asked = mine;
+      const asking = ask(who, identity, mine).catch(() => void (asked.asking = undefined));
+      mine.asking = asking;
+      flying.add(asking);
+      // An answer that does not come in time pauses everyone, whether or not this call waits for it.
+      const waited = within(asking, timeout, pause).then(() => void flying.delete(asking));
+      // A request never waits for an answer the process already has.
+      if (!(age < STALE_MS)) await waited;
+      return mine;
     }
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    await Promise.race([mine.asking, new Promise<void>((resolve) => (timer = setTimeout(() => resolve(void pause()), timeout)))]);
-    clearTimeout(timer);
+    if (!(age < STALE_MS)) await within(mine.asking, timeout, pause);
     return mine;
   }
 
@@ -91,12 +116,15 @@ export function createExperiments({ origin, key, log, timeout = WAIT_MS, report 
       const mine = await lookup(identity);
       const variant = mine?.answer?.variants[experiment];
       if (typeof variant !== "string") return undefined; // also for names every object has, such as "constructor"
-      if (mine!.answer!.measure.includes(experiment) && !mine!.reported.has(experiment)) {
-        mine!.reported.add(experiment);
-        report(identity, experiment, variant);
+      const { reported } = mine!;
+      if (mine!.answer!.measure.includes(experiment) && !(Date.now() < (reported.get(experiment) ?? 0))) {
+        // While sending is off nothing is queued, so the next call reports it.
+        if (report(identity, experiment, variant, () => reported.set(experiment, Infinity))) reported.set(experiment, Date.now() + REPORT_AGAIN_MS);
       }
       return variant;
     },
+    /** Resolves once no request is on its way, after `timeout` ms at the latest: a function that ends must not leave one behind. */
+    settled: (): Promise<void> => within(Promise.all(flying), timeout),
     /** No more requests; what is known keeps answering while the server finishes its work. */
     stop() {
       stopped = true;

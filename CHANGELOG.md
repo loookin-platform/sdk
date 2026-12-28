@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.7.0
+
+### Changed
+
+- `ready()` resolves at once when an answer from an earlier visit is stored;
+  the new answer applies from the next page load. `ready({ fresh: true })`
+  waits for the request on its way as before. `ready` also takes `{ timeout }`.
+- On a server, `isEnabled` and `getVariant` return the last answer at once
+  when it is past its minute (up to ten minutes old) and fetch the new one
+  for the next call. `flush()` also waits for a flags request on its way.
+- The browser sends events every 30 seconds (was 10); a server still every 10.
+- A stored flags answer older than a week is not used.
+- A burst of `track` calls evaluates survey triggers once, not once per call.
+- The browser entry's size budget is 6 kB gzipped (was 5.8 kB).
+
+### Fixed
+
+- The Node client no longer stays off until the process restarts after a
+  refused key or a used-up quota: it pauses (a minute, doubling, or as long as
+  the quota's answer says; an hour at most) and then sends again. An
+  `experiment_viewed` that could not be sent meanwhile is reported later.
+- A 401 or 403 that is not Loookin's own answer (a firewall's or a proxy's
+  page) no longer turns sending off, empties the survey list or removes the
+  stored flags.
+- A failed request for the survey list no longer counts as an empty list for
+  five minutes: the list in use stays, and the SDK may ask again 30 seconds
+  later.
+- A stored flags answer dated in the future (the clock was ahead) does not
+  outlive the one-week limit.
+- An event that cannot be sent as JSON is dropped instead of staying in the
+  queue.
+
 ## 0.6.0
 
 ### Added

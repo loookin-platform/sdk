@@ -1,5 +1,5 @@
 import { describeDisabled, describeRejection, silent, type Logger } from "./debug";
-import { send, waitSeconds } from "./transport";
+import { MAX_WAIT_SECONDS, send, waitSeconds } from "./transport";
 import type { WireEvent } from "./types";
 
 export const MAX_QUEUE = 1000;
@@ -11,6 +11,8 @@ export const MAX_BATCH_BYTES = 1_000_000;
 /** Browsers cap keepalive bodies at 64 KiB, so a hidden page sends less. */
 export const MAX_KEEPALIVE_BYTES = 60_000;
 const MAX_BACKOFF_SECONDS = 60;
+/** A server's first pause after a refused key; doubles with every refusal in a row. */
+export const PAUSE_SECONDS = 60;
 /** For a throttled user when the server did not say how long to wait. */
 const THROTTLE_SECONDS = 30;
 
@@ -21,6 +23,13 @@ export interface QueueConfig {
   log?: Logger;
   /** True while the page is hidden: batches must fit a keepalive request. */
   hidden?: () => boolean;
+  /** Time between two sends (ms). Defaults to FLUSH_MS. */
+  flushMs?: number;
+  /**
+   * A long-running server: a refused key or a used-up quota turns sending off
+   * for a while, not for good. A page stays off until it reloads.
+   */
+  recover?: boolean;
 }
 
 export interface QueueItem {
@@ -65,6 +74,11 @@ export function createQueue() {
   let interval: ReturnType<typeof setInterval> | undefined;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let disabled = false;
+  /** Sending is off until this time (ms): a server after a refusal. */
+  let offUntil = 0;
+  /** Refusals in a row, for the length of the next pause. */
+  let refusals = 0;
+  const off = () => disabled || Date.now() < offUntil;
 
   function trim() {
     let over = items.length - MAX_QUEUE;
@@ -92,6 +106,7 @@ export function createQueue() {
     const rest: QueueItem[] = [];
     let bytes = 13; // {"events":[]}
     let full = false;
+    let bad = 0;
     for (const item of items) {
       const e = item.event;
       if (!full && (e.user || e.company) && item.notBefore <= now) {
@@ -99,7 +114,8 @@ export function createQueue() {
         try {
           json = JSON.stringify(e);
         } catch {
-          continue; // not serializable: drop it rather than block the queue
+          bad++; // not serializable: drop it rather than block the queue
+          continue;
         }
         const size = encoder.encode(json).length + 1;
         // An event larger than the limit still goes out, alone, unless a
@@ -115,8 +131,9 @@ export function createQueue() {
       }
       rest.push(item);
     }
+    if (bad) log(`dropped ${bad} event(s) that cannot be sent as JSON`);
+    if (bad || picked.length) items = rest;
     if (picked.length === 0) return undefined;
-    items = rest;
     const batch = { items: picked, body: `{"events":[${parts.join(",")}]}`, bytes, attempt: 0, at: 0, flying: false };
     out.add(batch);
     return batch;
@@ -129,12 +146,16 @@ export function createQueue() {
     items.unshift(...batch.items);
   }
 
-  function disable(reason?: string) {
-    disabled = true;
+  /** Drops the queue and stops sending: for good, or for `seconds`. */
+  function disable(reason?: string, seconds?: number) {
+    if (seconds) offUntil = Date.now() + seconds * 1000;
+    else {
+      disabled = true;
+      clearInterval(interval);
+    }
     items = [];
     out.clear();
     held = undefined;
-    clearInterval(interval);
     clearTimeout(retryTimer);
     if (reason) log(reason);
   }
@@ -144,7 +165,7 @@ export function createQueue() {
     batch.flying = true;
     const result = await send(cfg.url, cfg.key, batch.body, batch.bytes <= MAX_KEEPALIVE_BYTES);
     batch.flying = false;
-    if (disabled) return false;
+    if (off()) return false;
 
     if (result.kind === "retry") {
       const seconds = result.retryAfter ?? Math.min(MAX_BACKOFF_SECONDS, 2 ** batch.attempt);
@@ -171,7 +192,9 @@ export function createQueue() {
     out.delete(batch);
     if (held === batch) held = undefined;
     if (result.kind === "disable") {
-      disable(describeDisabled(result.status, result.error));
+      // The server's own wait (a quota), or a pause that doubles while the key stays refused.
+      const seconds = cfg.recover ? (result.retryAfter ?? Math.min(MAX_WAIT_SECONDS, PAUSE_SECONDS * 2 ** refusals++)) : undefined;
+      disable(describeDisabled(result.status, result.error, seconds), seconds);
       return false;
     }
     if (result.kind === "drop") {
@@ -179,6 +202,7 @@ export function createQueue() {
       return true;
     }
 
+    refusals = 0;
     log(
       result.dryRun
         ? `dry run: ${batch.items.length} event(s) checked, ${result.accepted} would be accepted, nothing was stored`
@@ -210,7 +234,7 @@ export function createQueue() {
 
   /** The main loop. `force` does not wait for a retry time. */
   async function run(cfg: QueueConfig, force: boolean): Promise<void> {
-    while (!disabled) {
+    while (!off()) {
       // A waiting batch that is too big for a hidden page's keepalive request is split again.
       if (force && held && held.bytes > MAX_KEEPALIVE_BYTES && cfg.hidden?.()) release(held);
       const batch = held ?? take(Date.now());
@@ -222,7 +246,7 @@ export function createQueue() {
 
   /** Sends what is not part of the request in flight, next to it. */
   async function drain(cfg: QueueConfig): Promise<void> {
-    while (!disabled) {
+    while (!off()) {
       const batch = take(Date.now());
       if (!batch || !(await deliver(cfg, batch))) return;
     }
@@ -236,7 +260,7 @@ export function createQueue() {
    * hidden page it does not wait for a request in flight either.
    */
   function flush(force?: unknown): Promise<void> {
-    if (!config || disabled) return Promise.resolve();
+    if (!config || off()) return Promise.resolve();
     const cfg = config;
     if (force === true && running) {
       if (!cfg.hidden?.()) return running.then(() => flush(true));
@@ -256,11 +280,12 @@ export function createQueue() {
     get items(): readonly QueueItem[] {
       return items;
     },
+    /** Sending is off: for good, or for now. */
     get disabled() {
-      return disabled;
+      return off();
     },
     push(event: WireEvent, accepted?: () => void) {
-      if (disabled) return;
+      if (off()) return;
       items.push({ event, notBefore: 0, accepted });
       trim();
       if (items.length >= FLUSH_AT) void flush();
@@ -270,7 +295,7 @@ export function createQueue() {
       if (config || disabled) return;
       config = cfg;
       log = cfg.log ?? silent;
-      interval = setInterval(flush, FLUSH_MS);
+      interval = setInterval(flush, cfg.flushMs ?? FLUSH_MS);
       (interval as { unref?: () => void }).unref?.();
     },
     flush,

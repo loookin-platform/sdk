@@ -529,3 +529,89 @@ describe("telling the caller that an event was stored", () => {
     expect(await stored(() => failure(401, "unauthorized"), ["u1"])).toEqual([]);
   });
 });
+
+describe("an event that cannot be sent as JSON", () => {
+  it("is dropped, alone or among others, and never blocks the queue", async () => {
+    const calls = mockFetch();
+    const log = vi.fn();
+    const queue = createQueue();
+    queue.start({ ...config, log });
+    queue.push(event({ properties: { big: 1n as never } }));
+    await queue.flush();
+    expect(queue.items).toHaveLength(0);
+    expect(calls).toHaveLength(0);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("cannot be sent as JSON"));
+
+    queue.push(event({ properties: { big: 1n as never } }));
+    queue.push(event({ event: "fine" }));
+    await queue.flush();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.events.map((e) => e.event)).toEqual(["fine"]);
+  });
+});
+
+describe("a refused key or a used-up quota", () => {
+  it("turns a server's sending off for a minute, then for twice as long, and on again", async () => {
+    const calls = mockFetch((_, n) => (n <= 2 ? failure(401, "Unauthorized") : accepted()));
+    const queue = createQueue();
+    queue.start({ ...config, recover: true });
+    queue.push(event());
+    await queue.flush();
+    expect(queue.disabled).toBe(true);
+    queue.push(event());
+    expect(queue.items).toHaveLength(0); // nothing piles up meanwhile
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(queue.disabled).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(queue.disabled).toBe(false);
+
+    queue.push(event());
+    await queue.flush(); // refused again
+    await vi.advanceTimersByTimeAsync(119_999);
+    expect(queue.disabled).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+    queue.push(event());
+    await queue.flush();
+    expect(calls).toHaveLength(3);
+    expect(queue.disabled).toBe(false);
+  });
+
+  it("waits as long as the quota's answer says", async () => {
+    mockFetch(() => failure(429, "quota_exceeded", { "Retry-After": "120" }));
+    const queue = createQueue();
+    queue.start({ ...config, recover: true });
+    queue.push(event());
+    await queue.flush();
+    await vi.advanceTimersByTimeAsync(119_999);
+    expect(queue.disabled).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(queue.disabled).toBe(false);
+  });
+
+  it("keeps a page off until it reloads, and a stopped server off for good", async () => {
+    const calls = mockFetch(() => failure(403, "origin_not_allowed"));
+    const page = createQueue();
+    page.start(config);
+    page.push(event());
+    await page.flush();
+    const server = createQueue();
+    server.start({ ...config, recover: true });
+    server.disable();
+    await vi.advanceTimersByTimeAsync(24 * 3600_000);
+    expect(page.disabled).toBe(true);
+    expect(server.disabled).toBe(true);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("does not take a firewall's 403 page for a refused key: the batch is sent again", async () => {
+    const calls = mockFetch((_, n) => (n === 1 ? new Response("<html>Access denied</html>", { status: 403 }) : accepted()));
+    const queue = createQueue();
+    queue.start({ ...config, recover: true });
+    queue.push(event());
+    await queue.flush();
+    expect(queue.disabled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(calls).toHaveLength(2);
+    expect(calls[1]!.body).toBe(calls[0]!.body);
+  });
+});

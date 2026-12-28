@@ -8,7 +8,7 @@ import { QUEUED, pageUrl, percent, runName, sleep, startServers } from "./server
 
 const ROUNDS = Number(process.argv[2] ?? 5);
 const REQUIRED = 95;
-/** The SDK sends the queue by itself after 10 s; later arrivals prove nothing. */
+/** The SDK sends the queue by itself after 30 s; an arrival within this time comes from the closing tab. */
 const TIMER_MS = 9000;
 const ROUND_MS = 13000;
 

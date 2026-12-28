@@ -39,8 +39,9 @@ export async function post(url: string, key: string | undefined, body: string, k
 
 /**
  * Sends one batch and reduces the answer to what the queue has to do next.
- * Never throws: a failed request, one that timed out and a 2xx answer that
- * is not the ingest's own are `retry` results.
+ * Never throws: a failed request, one that timed out, a 2xx answer that is
+ * not the ingest's own and a 401 or 403 that is not (a firewall's page) are
+ * `retry` results.
  */
 export async function send(url: string, key: string, body: string, keepalive: boolean): Promise<SendResult> {
   const answer = await post(url, key, body, keepalive);
@@ -62,11 +63,15 @@ export async function send(url: string, key: string, body: string, keepalive: bo
     };
   }
 
-  const error = typeof json?.error === "string" ? json.error : String(status);
+  const own = typeof json?.error === "string";
+  const error = own ? json.error : String(status);
+  const retryAfter = waitSeconds(res.headers.get("Retry-After"));
   // A used-up quota is a 429 too, but waiting a few seconds will not help.
-  if (status === 401 || status === 403 || error === "quota_exceeded") return { kind: "disable", status, error };
-  if (status === 429 || status >= 500) {
-    return { kind: "retry", status, retryAfter: waitSeconds(res.headers.get("Retry-After")) };
+  if (error === "quota_exceeded") return { kind: "disable", status, error, retryAfter };
+  if (status === 401 || status === 403) {
+    // A firewall or a proxy refuses with a page of its own: that says nothing about the key.
+    return own ? { kind: "disable", status, error } : { kind: "retry", status };
   }
+  if (status === 429 || status >= 500) return { kind: "retry", status, retryAfter };
   return { kind: "drop", status, error };
 }

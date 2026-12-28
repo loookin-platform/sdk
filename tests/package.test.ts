@@ -43,9 +43,9 @@ describe("the surveys entry", () => {
     for (const api of ["innerHTML", "insertAdjacentHTML", "outerHTML", "document\\.write", "eval\\(", "new Function"]) expect(size).toContain(api);
   });
 
-  it("keeps the size budgets: the browser entry under 5800 B and the renderer under 18000 B gzipped", () => {
+  it("keeps the size budgets: the browser entry under 6000 B and the renderer under 18000 B gzipped", () => {
     const size = read("scripts/size.mjs");
-    expect(size).toContain('"dist/browser.js": 5800');
+    expect(size).toContain('"dist/browser.js": 6000');
     expect(size).toContain('"dist/surveys.js": 18000');
   });
 

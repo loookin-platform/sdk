@@ -51,7 +51,7 @@ Property values are flat: text, number, boolean or `null`.
 | `loookin.flush()` | Sends the queue now, without waiting for a retry delay. Returns a promise that resolves after the attempt. |
 | `loookin.reset()` | Forgets the identity, for example on logout. |
 | `loookin.stop()` | Drops everything that is queued, removes the stored device id and sends nothing more until the page reloads, for example when a user opts out. Also closes an open survey and removes every listener the surveys added. |
-| `loookin.ready(timeout?)` | Waits for the current user's flags and variants, 500 ms at most unless you pass another limit. Never rejects. See [Feature flags](#feature-flags-and-ab-tests). |
+| `loookin.ready(options?)` | Resolves once flags and variants of the current user are known: at once with an answer from an earlier visit, otherwise after 500 ms at most. `options` is a timeout in ms, or `{ timeout?, fresh? }`. Never rejects. See [Feature flags](#feature-flags-and-ab-tests). |
 | `loookin.isEnabled(flag)` | Is this feature flag on for the current user? Instant, `true` or `false`. |
 | `loookin.getVariant(experiment)` | Which variant of this A/B test the current user gets. Instant; `undefined` means today's version. |
 | `loookin.showSurvey(key)` | Shows an in-app survey now, without waiting for its triggers. Returns a promise of `true` when it was shown. Never rejects. See [Surveys](#surveys). |
@@ -77,13 +77,14 @@ Every event also carries `context.platform = "web"` and `context.device_type`
 
 ## How events are sent
 
-- Events wait in an in-memory queue and leave in batches: every 10 seconds,
+- Events wait in an in-memory queue and leave in batches: every 30 seconds,
   as soon as 30 are waiting, and when the page is hidden or closed.
 - Each event gets its id and timestamp when you call `track`, not when it is
   sent. The server deduplicates by id, so a retry never counts twice.
 - On a network error, a 5xx answer, a rate limit, no answer within 15 seconds
   or an answer that does not come from Loookin (a proxy or login page) the
-  same batch is sent again, with a growing delay of up to a minute. When the
+  same batch is sent again, with a growing delay of up to a minute. A 401 or
+  403 that is not Loookin's own (a firewall's page) counts as such too. When the
   page is hidden or closed, or you call `flush()`, the SDK does not wait for
   that delay.
 - If the server refuses the key, the origin, or the workspace is over its
@@ -157,7 +158,7 @@ shown, to notice in-app navigation (see [Surveys](#surveys)).
 loookin.init({ workspace: "acme", key: "pub_...", experiments: true });
 loookin.identify("user_8421", { company: "company_193" });
 
-await loookin.ready(); // 500 ms at most
+await loookin.ready(); // at once on a repeat visit, 500 ms at most on the first
 if (loookin.isEnabled("dark-mode")) {
   // new version
 } else {
@@ -176,8 +177,17 @@ const variant = loookin.getVariant("one-page-checkout"); // "one-page" or undefi
   depends on a flag, so that the page does not switch versions in front of the user.
 - The last answer is stored in `localStorage` (`loookin_experiments`) with the
   user and company ids it belongs to, and applies only to them. When Loookin
-  is down, slow or rate limits the request, it stays in use. A refused key or
-  origin removes it, and so do `reset()` and `stop()`.
+  is down, slow or rate limits the request, it stays in use, for a week at
+  most: an answer older than that is not used. A refused key or origin removes
+  it, and so do `reset()` and `stop()`.
+- With a stored answer `ready` resolves at once and the page renders from it,
+  so a repeat visit never waits for the network. The SDK still asks, and the
+  new answer applies from the next page load (or right away to code that reads
+  a flag later). A change in your workspace therefore reaches a returning user
+  one page load later. Where that is too late, `await loookin.ready({ fresh:
+  true })` also waits for the request that is on its way, 500 ms at most
+  (`timeout` changes that). There is none while the stored answer is younger
+  than a minute.
 - The SDK asks again when the answer is older than the time the server gave it
   (a minute) and the page loads or its tab becomes visible. There is no
   background timer.
@@ -504,8 +514,15 @@ await loookin.shutdown();
 `timestamp` is an ISO 8601 string or a `Date`; it defaults to now. `context`
 may carry `source`, `session`, `device_type`, `app_version` and `os`;
 `platform` is always `"server"`. Batching, retries and `debug` / `dryRun` work
-as in the browser. The flush timer does not keep your process alive, so call
-`shutdown()` (or `flush()`) before exiting, otherwise queued events are lost.
+as in the browser, except that a server sends every 10 seconds. The flush
+timer does not keep your process alive, so call `shutdown()` (or `flush()`)
+before exiting, otherwise queued events are lost.
+
+When Loookin refuses the key or the workspace is over its event quota, the
+client drops what is queued and `track` returns `{ ok: false }` for a while:
+for a minute after a refused key, twice as long after each further refusal,
+and for as long as the quota's answer says, an hour at most in each case. Then
+it sends again, so a long-running server needs no restart.
 
 ### Feature flags and A/B tests on your server
 
@@ -522,9 +539,12 @@ const variant = await loookin.getVariant("one-page-checkout", who); // "one-page
 
 - The key needs the right to write events. Pass the same ids as in the browser:
   the same person then gets the same version in both.
-- Answers stay in the memory of your process for a minute, for up to 10,000
-  users. A call for a known user returns at once, any other makes one request
-  and waits 500 ms at most (`experimentsTimeout`).
+- Answers stay in the memory of your process, for up to 10,000 users, and are
+  asked for again after a minute. A call for a known user returns at once:
+  past the minute it returns the last answer and fetches the new one for the
+  next call, so your request never waits for an answer the process already
+  has. A call for a user the process has not seen, or not for ten minutes,
+  makes one request and waits 500 ms at most (`experimentsTimeout`).
 - When Loookin does not answer in time, the last known answer stays in use and
   nobody asks or waits for the next 10 seconds, so an outage does not slow your server down. A
   user the process has not seen yet gets today's version. A refused key
@@ -532,7 +552,9 @@ const variant = await loookin.getVariant("one-page-checkout", who); // "one-page
 - `getVariant` sends `experiment_viewed` once per test and user for as long as
   the process remembers them. Short-lived functions and several servers send it
   again. Results count each user once, but every event uses your quota. Call
-  `flush()` before a function ends, or the view is lost. After `shutdown()` the
+  `flush()` before a function ends, or the view is lost; `flush()` also waits
+  for a flags request that is on its way. A view that could not be sent
+  because sending was off is reported by a later call. After `shutdown()` the
   client asks no more and reports no views.
 
 Keep server keys on the server. Never put one into code that ships to a browser.
@@ -565,7 +587,7 @@ npm install
 npm run typecheck
 npm test
 npm run build
-npm run size   # fails if dist/browser.js is over 5 kB or dist/surveys.js over 18 kB gzipped
+npm run size   # fails if dist/browser.js is over 6 kB or dist/surveys.js over 18 kB gzipped
 npx playwright install chromium firefox webkit   # once
 npm run test:browsers   # real-browser smoke test of the built dist/
 ```

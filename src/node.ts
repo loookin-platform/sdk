@@ -108,9 +108,11 @@ export function createClient(options: ClientOptions): Client {
           key,
           log,
           timeout: options.experimentsTimeout,
-          report(identity, experiment, variant) {
+          report(identity, experiment, variant, stored) {
             const event = toWireEvent({ event: "experiment_viewed", ...identity, properties: { experiment, variant } });
-            if (typeof event !== "string") queue.push(event);
+            if (typeof event === "string" || queue.disabled) return false;
+            queue.push(event, stored);
+            return true;
           },
         })
       : undefined;
@@ -120,6 +122,7 @@ export function createClient(options: ClientOptions): Client {
       url: `${origin}/api/events${options.dryRun ? "?dryRun=true" : ""}`,
       key,
       log,
+      recover: true,
     });
   }
 
@@ -128,7 +131,7 @@ export function createClient(options: ClientOptions): Client {
       try {
         if (closed) return fail("the client is shut down");
         if (!origin || !key) return fail("the client needs a workspace (slug or https origin) and a key");
-        if (queue.disabled) return fail("sending is off: the server refused the key or the event quota is used up");
+        if (queue.disabled) return fail("sending is off for now: the server refused the key or the event quota is used up");
         const event = toWireEvent(input);
         if (typeof event === "string") return fail(event);
         queue.push(event);
@@ -145,7 +148,8 @@ export function createClient(options: ClientOptions): Client {
       const who = cleanIdentity(identity);
       return who && experiments?.getVariant(experiment, who);
     },
-    flush: () => queue.flush(true),
+    // Also waits for flags on their way, so that a function that ends leaves no request behind.
+    flush: () => Promise.all([queue.flush(true), experiments?.settled()]).then(() => {}),
     async shutdown() {
       if (closed) return;
       closed = true;

@@ -56,7 +56,12 @@ describe("send", () => {
 
   it("tells a used-up quota apart from a rate limit", async () => {
     mockFetch(() => failure(429, "quota_exceeded", { "Retry-After": "86400" }));
-    expect(await send(URL, "pub_abc", BODY, false)).toEqual({ kind: "disable", status: 429, error: "quota_exceeded" });
+    expect(await send(URL, "pub_abc", BODY, false)).toEqual({ kind: "disable", status: 429, error: "quota_exceeded", retryAfter: 3600 });
+  });
+
+  it.each([401, 403])("a %i that is not the API's own (a firewall's page) is tried again, not taken as a refused key", async (status) => {
+    mockFetch(() => new Response("<html>Access denied</html>", { status }));
+    expect(await send(URL, "pub_abc", BODY, false)).toEqual({ kind: "retry", status });
   });
 
   it.each([

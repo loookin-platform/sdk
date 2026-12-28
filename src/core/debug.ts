@@ -19,8 +19,8 @@ export function describeRejection(event: WireEvent | undefined, r: Rejection): s
 }
 
 /** Why sending stopped for good, in words a developer can act on. */
-export function describeDisabled(status: number, error: string): string {
-  const until = "Sending stops until the page reloads.";
+export function describeDisabled(status: number, error: string, seconds?: number): string {
+  const until = seconds ? `Sending is off for ${seconds} s.` : "Sending stops until the page reloads.";
   if (error === "origin_not_allowed") {
     return `This page's origin is not on the key's allowed origins. ${until}`;
   }

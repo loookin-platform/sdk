@@ -2,6 +2,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { accepted, experimentCalls, experimentsAnswer, failure, gate, json, mockExperiments, mockFetch, silentServer } from "./helpers";
 import { hidePage, loadSdk, setupPage, showPage } from "./page";
+import { MAX_AGE_MS } from "../src/experiments";
 
 const options = { workspace: "acme", key: "pub_abc", experiments: true };
 const STORE = "loookin_experiments";
@@ -135,6 +136,53 @@ describe("the last known answer", () => {
     await took((await open("u1", "c1")).ready());
     await vi.advanceTimersByTimeAsync(wait);
   }
+
+  it("ready() does not wait for the network when an answer is stored, unless asked for a fresh one", async () => {
+    await visited(120_000);
+    mockFetch();
+    const late = gate();
+    mockExperiments(() => late.answer);
+    const loookin = await open("u1", "c1");
+    expect(await took(loookin.ready())).toBe(0);
+    expect(loookin.isEnabled("dark-mode")).toBe(true);
+    expect(experimentCalls).toHaveLength(1); // the new answer is on its way
+    await expect(loookin.ready(null as never)).resolves.toBeUndefined();
+    expect(await took(loookin.ready({ fresh: true, timeout: 200 }))).toBe(200);
+    late.open(on());
+    await took(loookin.ready({ fresh: true }));
+    expect(loookin.isEnabled("dark-mode")).toBe(false);
+  });
+
+  it("is not used once it is a week old, on the next page or on one left open", async () => {
+    await visited(MAX_AGE_MS);
+    silentServer();
+    const next = await open("u1", "c1");
+    expect(next.isEnabled("dark-mode")).toBe(false);
+    expect(await took(next.ready())).toBe(500);
+
+    localStorage.clear();
+    mockFetch();
+    mockExperiments((_, n) => (n === 1 ? on("dark-mode") : failure(503, "unavailable")));
+    const open7 = await open("u1", "c1");
+    await took(open7.ready());
+    await vi.advanceTimersByTimeAsync(MAX_AGE_MS - 1);
+    expect(open7.isEnabled("dark-mode")).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(open7.isEnabled("dark-mode")).toBe(false);
+  });
+
+  it("is not kept longer by a clock that was ahead, and survives a firewall's 403 page", async () => {
+    await visited(60_000);
+    mockFetch();
+    mockExperiments(() => new Response("<html>Access denied</html>", { status: 403 }));
+    const loookin = await open("u1", "c1");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(loookin.isEnabled("dark-mode")).toBe(true); // not the API's own refusal
+
+    const stored = JSON.parse(localStorage.getItem(STORE)!);
+    localStorage.setItem(STORE, JSON.stringify({ ...stored, at: Date.now() + MAX_AGE_MS }));
+    expect((await open("u1", "c1")).isEnabled("dark-mode")).toBe(false);
+  });
 
   it("applies at once on the next page, with no request within the ttl", async () => {
     await visited(30_000);

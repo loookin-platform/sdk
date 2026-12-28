@@ -108,7 +108,47 @@ describe("failures", () => {
     expect(lists()).toHaveLength(1);
     expect(loaded).not.toHaveBeenCalled();
     await expect(loookin.showSurvey("nps")).resolves.toBe(false);
-    expect(lists()).toHaveLength(1); // a failure counts as a list until its ttl
+    expect(lists()).toHaveLength(1); // not asked again right away
+  });
+
+  it("keeps the list in use when a later request fails, and asks again after 30 seconds", async () => {
+    mockFetch();
+    let asked = 0;
+    mockSurveys((call) => (call.url !== LIST ? undefined : ++asked === 1 ? surveyList([survey({ key: "manual", triggers: [] })], 60) : failure(503, "unavailable")));
+    const loookin = await loadSdk();
+    loookin.init(options);
+    loookin.identify("u1");
+    await settle();
+    await vi.advanceTimersByTimeAsync(60_000);
+    history.pushState(null, "", "/a");
+    await settle();
+    expect(lists()).toHaveLength(2); // this one failed
+    history.pushState(null, "", "/b");
+    await settle();
+    expect(lists()).toHaveLength(2);
+    await expect(loookin.showSurvey("manual")).resolves.toBe(true); // the list it had still applies
+    await vi.advanceTimersByTimeAsync(30_000);
+    history.pushState(null, "", "/c");
+    await settle();
+    expect(lists()).toHaveLength(3);
+    loookin.stop();
+  });
+
+  it("keeps the list after a firewall's 403 page, and empties it when the key is refused", async () => {
+    for (const [answer, kept] of [[() => new Response("<html>Access denied</html>", { status: 403 }), true], [() => failure(403, "origin_not_allowed"), false]] as const) {
+      mockFetch();
+      let asked = 0;
+      mockSurveys((call) => (call.url !== LIST ? undefined : ++asked === 1 ? surveyList([survey({ key: "manual", triggers: [] })], 60) : answer()));
+      const loookin = await loadSdk();
+      loookin.init(options);
+      loookin.identify("u1");
+      await settle();
+      await vi.advanceTimersByTimeAsync(60_000);
+      history.pushState(null, "", `/${kept}`);
+      await settle();
+      await expect(loookin.showSurvey("manual")).resolves.toBe(kept);
+      loookin.stop();
+    }
   });
 });
 

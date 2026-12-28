@@ -74,6 +74,15 @@ describe("which survey shows", () => {
     expect(shownKey()).toBe("after_order");
   });
 
+  it("looks at the triggers once for a burst of track() calls", async () => {
+    const loookin = await start([titled("after_order", { triggers: [{ kind: "event", join: "and", event: "order_completed" }] })]);
+    const queries = vi.spyOn(document, "querySelector");
+    for (let i = 0; i < 100; i++) loookin.track("item_viewed");
+    expect(queries).not.toHaveBeenCalled(); // nothing happens inside track() itself
+    await settle();
+    expect(queries.mock.calls.filter(([selector]) => selector === ":modal")).toHaveLength(1);
+  });
+
   it("needs both sides of an and: event and time on page", async () => {
     const loookin = await start([
       titled("both", {

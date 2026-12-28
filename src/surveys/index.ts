@@ -712,9 +712,20 @@ export function startSurveys(host: SurveyHost): SurveysController {
     };
   }
 
+  /** A burst of `track` calls evaluates the triggers once, right after the code that made them. */
+  let queued = false;
+  const evaluateSoon = () => {
+    if (queued) return;
+    queued = true;
+    Promise.resolve().then(() => {
+      queued = false;
+      safe(evaluate)();
+    });
+  };
+
   const controller: SurveysController = {
     update: safe(update),
-    track: safe(evaluate),
+    track: evaluateSoon,
     address: safe(address),
     check: safe(evaluate),
     async show(key: string) {

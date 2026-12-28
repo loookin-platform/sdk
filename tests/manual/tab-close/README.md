@@ -47,7 +47,7 @@ npm run test:tabclose:safari
 ```
 
 Safari opens a tab every 13 seconds. Close each one right away with Cmd+W. A
-round counts only when the tab was closed before the SDK's own 10 second send
+round counts only when the tab was closed before the SDK's own send (every 30 seconds)
 could have delivered the queue; the last line shows the result.
 
 Close leftover `localhost:4100` tabs before you start.

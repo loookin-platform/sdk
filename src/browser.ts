@@ -5,10 +5,11 @@ import { cleanId, resolveOrigin } from "./core/types";
 import type { EventContext, IdentifyOptions, InitOptions, Properties, WireEvent } from "./core/types";
 import { navigatedAt, onNavigation } from "./core/address";
 import { post } from "./core/transport";
-import { forgetExperiments, startExperiments, type Experiments } from "./experiments";
+import { forgetExperiments, startExperiments, type Experiments, type ReadyOptions } from "./experiments";
 import type { SdkSurvey, SurveyHost, SurveyIdentity, SurveysController } from "./surveys/types";
 
 export type { IdentifyOptions, InitOptions, Properties, PropertyValue } from "./core/types";
+export type { ReadyOptions } from "./experiments";
 
 /** Where `mountSurvey` puts an Embed: an element, or a CSS selector for the first match. */
 export type SurveyTarget = Element | string;
@@ -18,6 +19,12 @@ export type UnmountSurvey = () => void;
 const DEVICE_KEY = "loookin_device";
 /** Anonymous mode only: which surveys this device has seen (written by the surveys entry). */
 const SURVEYS_KEY = "loookin_surveys";
+
+/**
+ * A page sends every 30 seconds (and at 30 events, and when it is hidden):
+ * all devices of an app share one publishable key and its request limit.
+ */
+const BROWSER_FLUSH_MS = 30_000;
 
 const queue = createQueue();
 let options: InitOptions | undefined;
@@ -138,6 +145,7 @@ function init(opts: InitOptions) {
     key,
     log,
     hidden: () => leaving || document.visibilityState === "hidden",
+    flushMs: BROWSER_FLUSH_MS,
   });
   if (opts.anonymous && !user) setIdentity(deviceId());
   else if (user) void queue.flush();
@@ -210,7 +218,7 @@ function surveyIdentity(): SurveyIdentity | undefined {
   return options?.anonymous ? { anonymous: true } : undefined;
 }
 
-/** Asks which surveys apply now. Never rejects (post() never does); a failure is an empty list. */
+/** Asks which surveys apply now. Never rejects (post() never does); a failure keeps the list in use. */
 function askSurveys(): Promise<SdkSurvey[]> {
   const host = surveyHost;
   const identity = surveyIdentity();
@@ -222,8 +230,15 @@ function askSurveys(): Promise<SdkSurvey[]> {
     .then((answer) => {
       if (asked !== generation) return [];
       asking = undefined;
+      const status = answer?.res.status;
       const data = answer?.res.ok ? answer.json?.data : undefined;
-      const got: SdkSurvey[] = Array.isArray(data?.surveys) ? data.surveys : [];
+      const refused = (status === 401 || status === 403) && typeof answer!.json?.error === "string";
+      // No usable answer (offline, a 5xx, a rate limit, a firewall's page): the list in use stays and may be asked for again soon. A refused key empties it.
+      if (!Array.isArray(data?.surveys) && !refused) {
+        list = { surveys: list?.surveys ?? [], until: Date.now() + 30_000 };
+        return list.surveys;
+      }
+      const got: SdkSurvey[] = data?.surveys ?? [];
       const mine = (list = { surveys: got, until: Date.now() + (data?.ttl > 0 ? data.ttl : 300) * 1000 });
       // A late import must not apply a list that was replaced meanwhile.
       if (got.length) loadSurveys().then((s) => list === mine && s.update(got), noop);
@@ -369,10 +384,12 @@ export const loookin = {
   /** Drops the queue and stops sending until the page reloads, for example when a user opts out. */
   stop: guard(stop),
   /**
-   * Resolves once the answer for the current user is here, after `timeout` ms
-   * (500) at the latest, and at once before identify(). Never rejects.
+   * Resolves once an answer for the current user is known: at once with one
+   * stored from an earlier visit (the new one serves from the next page
+   * load) and before identify(), otherwise after `timeout` ms (500) at the
+   * latest. `{ fresh: true }` also waits for a request that is on its way. Never rejects.
    */
-  ready: (timeout?: number): Promise<void> => experiments?.ready(timeout) ?? Promise.resolve(),
+  ready: (wait?: ReadyOptions): Promise<void> => experiments?.ready(wait) ?? Promise.resolve(),
   /** Is this feature flag on for the current user? Instant; `false` when nothing is known. */
   isEnabled: (flag: string): boolean => experiments?.isEnabled(flag) ?? false,
   /** Which variant of this A/B test the current user gets. Instant; `undefined` means today's version. */

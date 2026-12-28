@@ -5,7 +5,7 @@
 import { readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 
-const BUDGETS = { "dist/browser.js": 5800, "dist/surveys.js": 18000 };
+const BUDGETS = { "dist/browser.js": 6000, "dist/surveys.js": 18000 };
 const gzipped = (file) => gzipSync(readFileSync(file), { level: 9 }).length;
 
 let failed = false;

@@ -80,8 +80,8 @@ export type SendResult =
   | { kind: "retry"; status: number; retryAfter?: number }
   /** The batch itself is invalid: retrying cannot help. */
   | { kind: "drop"; status: number; error: string }
-  /** The key is refused or the quota is used up: stop sending. */
-  | { kind: "disable"; status: number; error: string };
+  /** The key is refused or the quota is used up: stop sending. `retryAfter` is the server's own wait, when it gave one. */
+  | { kind: "disable"; status: number; error: string; retryAfter?: number };
 
 /** A non-empty trimmed id, or undefined when the input is not usable. */
 export function cleanId(value: unknown): string | undefined {

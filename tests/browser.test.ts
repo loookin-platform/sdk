@@ -16,7 +16,9 @@ describe("tracking an identified user", () => {
     loookin.init(options);
     loookin.identify("u1", { company: "c1" });
     loookin.track("report_exported", { format: "pdf" });
-    await vi.advanceTimersByTimeAsync(10_000);
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(calls).toHaveLength(0); // a page sends every 30 seconds
+    await vi.advanceTimersByTimeAsync(1);
 
     expect(calls).toHaveLength(1);
     expect(calls[0]!.url).toBe("https://acme.loookin.com/api/events");
@@ -40,7 +42,7 @@ describe("tracking an identified user", () => {
     loookin.init(options);
     loookin.identify("u1");
     for (let i = 0; i < 20; i++) loookin.track("item_viewed", { position: i });
-    await vi.advanceTimersByTimeAsync(10_000);
+    await vi.advanceTimersByTimeAsync(30_000);
     expect(calls).toHaveLength(1);
     expect(calls[0]!.events).toHaveLength(20);
     expect(new Set(calls[0]!.events.map((e) => e.eventId)).size).toBe(20);
@@ -104,7 +106,7 @@ describe("tracking an identified user", () => {
 
   it("sends a throttled user's events after retryAfter without delaying others", async () => {
     const calls = mockFetch((_, n) =>
-      n === 1 ? accepted({ accepted: 1, throttled: [{ user: "u1", count: 1, retryAfter: 30 }] }) : accepted(),
+      n === 1 ? accepted({ accepted: 1, throttled: [{ user: "u1", count: 1, retryAfter: 45 }] }) : accepted(),
     );
     const loookin = await loadSdk();
     loookin.init(options);
@@ -116,11 +118,11 @@ describe("tracking an identified user", () => {
     expect(calls[0]!.events.map((e) => e.user)).toEqual(["u1", "u2"]);
 
     loookin.track("third");
-    await vi.advanceTimersByTimeAsync(10_000);
+    await vi.advanceTimersByTimeAsync(30_000);
     expect(calls).toHaveLength(2);
     expect(calls[1]!.events.map((e) => e.event)).toEqual(["third"]);
 
-    await vi.advanceTimersByTimeAsync(20_000);
+    await vi.advanceTimersByTimeAsync(30_000);
     expect(calls).toHaveLength(3);
     expect(calls[2]!.events).toEqual([calls[0]!.events[0]]);
   });
@@ -460,7 +462,7 @@ describe("while the server is failing", () => {
     loookin.init(options);
     loookin.identify("u1");
     loookin.track("draft_saved");
-    await vi.advanceTimersByTimeAsync(10_000);
+    await vi.advanceTimersByTimeAsync(30_000);
     expect(calls).toHaveLength(1); // failed: the next attempt is a second away
     loookin.track("draft_closed");
 
@@ -477,7 +479,7 @@ describe("while the server is failing", () => {
     loookin.init(options);
     loookin.identify("u1");
     loookin.track("draft_saved");
-    await vi.advanceTimersByTimeAsync(10_000);
+    await vi.advanceTimersByTimeAsync(30_000);
     expect(calls).toHaveLength(1);
     await loookin.flush();
     expect(calls).toHaveLength(2);

@@ -5,6 +5,14 @@ import { askExperiments, parseAnswer, type Answer } from "./core/experiments";
 export const EXPERIMENTS_KEY = "loookin_experiments";
 /** How long `ready()` waits at most, unless told otherwise. */
 const READY_MS = 500;
+/**
+ * An answer older than this is not used: a browser that cannot reach Loookin
+ * (a blocker, a network that filters it) must not keep a flag on forever.
+ */
+export const MAX_AGE_MS = 7 * 24 * 3600 * 1000;
+
+/** `ready()`'s options; a number is the timeout. */
+export type ReadyOptions = number | { timeout?: number; fresh?: boolean };
 
 export interface ExperimentsConfig {
   origin: string;
@@ -28,7 +36,8 @@ function read(who: string): Known | undefined {
   try {
     const stored = JSON.parse(localStorage.getItem(EXPERIMENTS_KEY)!);
     const answer = parseAnswer(stored?.answer);
-    if (answer && stored.who === who) return { who, answer, at: Number(stored.at), seen: Array.isArray(stored.seen) ? stored.seen : [] };
+    const at = Number(stored.at);
+    if (answer && stored.who === who && Math.abs(Date.now() - at) < MAX_AGE_MS) return { who, answer, at, seen: Array.isArray(stored.seen) ? stored.seen : [] };
   } catch {
     // storage is blocked or holds something else: nothing is known yet
   }
@@ -65,6 +74,8 @@ export function startExperiments({ origin, key, log, report }: ExperimentsConfig
   let asking: Promise<void> | undefined;
   /** Exposures reported on this page, so that repeated renders send one event. */
   const reported = new Set<string>();
+  /** The answer, while it is not too old to use (a page can stay open for weeks). A clock that was ahead when it came does not make it last longer. */
+  const current = () => (known && Math.abs(Date.now() - known.at) < MAX_AGE_MS ? known : undefined);
 
   function ask(who: string) {
     const mine: Promise<void> = askExperiments(origin, key, identity!).then((answer) => {
@@ -105,15 +116,23 @@ export function startExperiments({ origin, key, log, report }: ExperimentsConfig
       identity = known = asking = undefined;
       forgetExperiments();
     },
-    async ready(timeout = READY_MS): Promise<void> {
+    /**
+     * With a stored answer there is nothing to wait for: it is used at once
+     * and the new one, already asked for, serves from the next page load.
+     * `fresh` waits for the request on its way anyway (there is none while
+     * the stored answer is within the time the server gave it).
+     */
+    async ready(wait?: ReadyOptions): Promise<void> {
+      const { timeout = READY_MS, fresh = false } = typeof wait === "number" ? { timeout: wait } : wait || {};
+      if (!fresh && current()) return;
       const answered = async () => {
         while (asking) await asking; // a new identity asks anew
       };
       await Promise.race([answered(), new Promise((resolve) => setTimeout(resolve, timeout))]);
     },
-    isEnabled: (flag: string): boolean => !!known?.answer.flags.includes(flag),
+    isEnabled: (flag: string): boolean => !!current()?.answer.flags.includes(flag),
     getVariant(experiment: string): string | undefined {
-      const mine = known;
+      const mine = current();
       const variant = mine?.answer.variants[experiment];
       if (typeof variant !== "string") return undefined; // also for names every object has, such as "constructor"
       if (mine!.answer.measure.includes(experiment) && !mine!.seen.includes(experiment) && !reported.has(experiment)) {

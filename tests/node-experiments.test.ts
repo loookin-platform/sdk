@@ -1,8 +1,8 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createClient } from "../src/node";
-import { MAX_IDENTITIES, PAUSE_MS } from "../src/node-experiments";
-import { experimentCalls, experimentsAnswer, failure, gate, mockExperiments, mockFetch } from "./helpers";
+import { MAX_IDENTITIES, PAUSE_MS, REPORT_AGAIN_MS, STALE_MS } from "../src/node-experiments";
+import { accepted, experimentCalls, experimentsAnswer, failure, gate, mockExperiments, mockFetch } from "./helpers";
 
 const options = { workspace: "acme", key: "ins_secret" };
 const anna = { user: "anna", company: "c1" };
@@ -41,6 +41,20 @@ describe("asking", () => {
     expect(await client.isEnabled("a", anna)).toBe(true);
     expect(experimentCalls).toHaveLength(1);
     vi.advanceTimersByTime(1);
+    // Past the ttl the last answer serves at once; the new one is for the next call.
+    expect(await client.isEnabled("a", anna)).toBe(true);
+    expect(experimentCalls).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(0);
+    expect([await client.isEnabled("a", anna), await client.isEnabled("b", anna)]).toEqual([false, true]);
+    expect(experimentCalls).toHaveLength(2);
+  });
+
+  it("an answer too old to serve waits for the new one", async () => {
+    mockFetch();
+    mockExperiments((_, n) => (n === 1 ? on("a") : on("b")));
+    const client = createClient(options);
+    await client.isEnabled("a", anna);
+    vi.advanceTimersByTime(STALE_MS);
     expect([await client.isEnabled("a", anna), await client.isEnabled("b", anna)]).toEqual([false, true]);
     expect(experimentCalls).toHaveLength(2);
   });
@@ -103,7 +117,7 @@ describe("when Loookin does not answer", () => {
     mockExperiments((_, n) => (n === 1 ? on("a") : n === 2 ? late.answer : on("b")));
     const client = createClient(options);
     await client.isEnabled("a", anna);
-    vi.advanceTimersByTime(60_000);
+    vi.advanceTimersByTime(STALE_MS);
     const slow = client.isEnabled("a", anna);
     await vi.advanceTimersByTimeAsync(500);
     expect(await slow).toBe(true);
@@ -115,6 +129,53 @@ describe("when Loookin does not answer", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(await client.isEnabled("a", anna)).toBe(false);
     expect(await client.isEnabled("b", { user: "ben" })).toBe(true);
+  });
+
+  it("a refresh that does not answer in time pauses everyone, though nobody waited for it", async () => {
+    mockFetch();
+    mockExperiments((_, n) => (n === 1 ? on("a") : gate().answer));
+    const client = createClient(options);
+    await client.isEnabled("a", anna);
+    vi.advanceTimersByTime(60_000);
+    expect(await client.isEnabled("a", anna)).toBe(true);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(await client.isEnabled("a", { user: "new" })).toBe(false);
+    expect(experimentCalls).toHaveLength(2);
+  });
+
+  it("flush() waits for flags on their way, for the timeout at most", async () => {
+    mockFetch();
+    const late = gate();
+    mockExperiments((_, n) => (n === 1 ? on("a") : late.answer));
+    const client = createClient(options);
+    await client.isEnabled("a", anna);
+    vi.advanceTimersByTime(60_000);
+    await client.isEnabled("a", anna);
+    let flushed = false;
+    void client.flush().then(() => (flushed = true));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(flushed).toBe(false);
+    late.open(on());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(flushed).toBe(true);
+    expect(vi.getTimerCount()).toBe(1); // the queue's own interval
+  });
+
+  it("a hanging refresh of a known answer holds up nobody", async () => {
+    mockFetch();
+    const late = gate();
+    mockExperiments((call, n) => (n === 1 ? on("a") : call.body.identity.user === "anna" ? late.answer : on("b")));
+    const client = createClient(options);
+    await client.isEnabled("a", anna);
+    vi.advanceTimersByTime(60_000);
+    // The clock stands still: nothing here waits for the request on its way.
+    expect(await client.isEnabled("a", anna)).toBe(true);
+    expect(await client.isEnabled("a", anna)).toBe(true);
+    expect(await client.isEnabled("b", { user: "ben" })).toBe(true);
+    expect(experimentCalls).toHaveLength(3);
+    late.open(on());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await client.isEnabled("a", anna)).toBe(false);
   });
 
   it.each([
@@ -129,12 +190,15 @@ describe("when Loookin does not answer", () => {
     await client.isEnabled("a", anna);
     vi.advanceTimersByTime(60_000);
     expect(await client.isEnabled("a", anna)).toBe(true);
+    await vi.advanceTimersByTimeAsync(0);
     expect(await client.isEnabled("a", { user: "new" })).toBe(false);
     expect(await client.isEnabled("a", anna)).toBe(true);
     expect(experimentCalls).toHaveLength(2);
     vi.advanceTimersByTime(PAUSE_MS);
-    expect(await client.isEnabled("a", anna)).toBe(false);
+    expect(await client.isEnabled("a", anna)).toBe(true); // asks again; the answer is for the next call
     expect(experimentCalls).toHaveLength(3);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await client.isEnabled("a", anna)).toBe(false);
   });
 
   it("a refused key switches everyone to today's version", async () => {
@@ -145,6 +209,8 @@ describe("when Loookin does not answer", () => {
     vi.advanceTimersByTime(30_000);
     await client.isEnabled("a", anna);
     vi.advanceTimersByTime(30_000);
+    await client.isEnabled("a", { user: "ben" }); // his last answer, once more; the refusal comes behind it
+    await vi.advanceTimersByTimeAsync(0);
     expect(await client.isEnabled("a", { user: "ben" })).toBe(false);
     expect(await client.isEnabled("a", anna)).toBe(false); // hers was still fresh
     expect(experimentCalls).toHaveLength(3);
@@ -177,6 +243,25 @@ describe("getVariant", () => {
     expect(sent[0]).toMatchObject({ event: "experiment_viewed", ...anna, context: { platform: "server" }, properties: { experiment: "checkout", variant: "one-page" } });
     expect(sent[1]).toMatchObject({ user: "ben" });
     expect(sent[1]).not.toHaveProperty("company");
+  });
+
+  it("reports the view again when it could not be sent: sending was off, or went off with the view in the queue", async () => {
+    const events = mockFetch((_, n) => (n === 1 ? failure(429, "quota_exceeded", { "Retry-After": "120" }) : accepted()));
+    mockExperiments(() => checkout());
+    const client = createClient(options);
+    await client.getVariant("checkout", anna); // queued, then dropped with the queue
+    await client.flush();
+    await client.getVariant("checkout", { user: "ben" }); // sending is off: not queued at all
+    await vi.advanceTimersByTimeAsync(120_000);
+    await client.getVariant("checkout", { user: "ben" });
+    await client.getVariant("checkout", anna); // hers counts as on its way for a while
+    await client.flush();
+    expect(events[1]!.events.map((e) => e.user)).toEqual(["ben"]);
+    await vi.advanceTimersByTimeAsync(REPORT_AGAIN_MS);
+    await client.getVariant("checkout", anna);
+    await client.getVariant("checkout", { user: "ben" }); // the server has his: never again
+    await client.flush();
+    expect(events[2]!.events.map((e) => e.user)).toEqual(["anna"]);
   });
 
   it("does not report what the server does not measure, flags or unknown codes", async () => {

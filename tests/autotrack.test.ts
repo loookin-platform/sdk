@@ -153,6 +153,18 @@ describe("page views", () => {
 });
 
 describe("campaigns", () => {
+  it("cuts a parameter or a path the server would refuse for its length, so the event is not lost", async () => {
+    open(`/${"p".repeat(1200)}?utm_source=${"s".repeat(1500)}&utm_medium=email`);
+    const calls = mockFetch();
+    const loookin = await loadSdk();
+    loookin.init({ ...options, autoTrack: { pageViews: true, campaigns: true } });
+    loookin.identify("u1");
+    await loookin.flush();
+    const [campaign, view] = calls[0]!.events;
+    expect(campaign!.properties).toEqual({ utm_source: "s".repeat(1000), utm_medium: "email", landing_page: `/${"p".repeat(999)}` });
+    expect(view!.properties!.page).toHaveLength(1000);
+  });
+
   it("sends campaign_arrived once per page load with the parameters that are present", async () => {
     open("/landing/spring?utm_source=newsletter&utm_campaign=spring_sale&utm_term=ignored&ref=x");
     const calls = mockFetch();

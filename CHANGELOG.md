@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.7.1
+
+### Fixed
+
+- Auto-tracked events no longer get refused for a long address: UTM
+  parameters, `landing_page`, `page` and `referrer` are cut at 1000 characters.
+
+### Changed
+
+- The CI and release workflows pin GitHub Actions to commit SHAs.
+
 ## 0.7.0
 
 ### Changed

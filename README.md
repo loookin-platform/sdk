@@ -148,7 +148,8 @@ toward your workspace's event quota.
 
 Only the path is sent as `page` and `landing_page`, and only the origin and
 path as `referrer`: never the query string or the hash, of your page or of the
-page the visitor came from. With `pageViews` on, the SDK wraps `history.pushState` and
+page the visitor came from. Each of them, and each UTM parameter, is cut at
+1000 characters, the longest text the server takes. With `pageViews` on, the SDK wraps `history.pushState` and
 `history.replaceState`. With it off, it touches them only once a survey could be
 shown, to notice in-app navigation (see [Surveys](#surveys)).
 
